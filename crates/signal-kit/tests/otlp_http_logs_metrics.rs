@@ -123,6 +123,21 @@ async fn http_json_transport_exports_logs_and_metrics() {
 			"/v1/logs" => {
 				let body: serde_json::Value = serde_json::from_str(&export.body)
 					.unwrap_or_else(|error| panic!("logs body must decode: {error}"));
+				let service_name = body["resourceLogs"]
+					.as_array()
+					.and_then(|resource_logs| resource_logs.first())
+					.and_then(|first| first["resource"]["attributes"].as_array())
+					.and_then(|attributes| {
+						attributes
+							.iter()
+							.find(|attribute| attribute["key"] == "service.name")
+							.and_then(|attribute| attribute["value"]["stringValue"].as_str())
+					});
+				assert_eq!(
+					service_name,
+					Some("signal-kit-http-logs-test"),
+					"exported log records must carry the caller's resource, not the exporter fallback"
+				);
 				let bodies = body["logRecords"]
 					.as_array()
 					.or_else(|| {
