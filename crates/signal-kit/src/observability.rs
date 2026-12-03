@@ -389,8 +389,11 @@ impl ObservabilityBuilder {
             self.metrics_callbacks,
             &otel_runtime,
         )?;
-        let logger_provider =
-            crate::logs::init_logging_provider(service_name.as_str(), &otel_runtime);
+        let logger_provider = crate::logs::init_logging_provider(
+            service_name.as_str(),
+            &self.additional_attributes,
+            &otel_runtime,
+        );
 
         let tracer = tracer_provider.tracer(env!("CARGO_PKG_NAME"));
         let tracing_otlp_layer = OpenTelemetryLayer::new(tracer);
