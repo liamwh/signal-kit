@@ -51,13 +51,15 @@ brand-new crates) and (b) a trusted publisher configured on crates.io for
 ### Exact release identity (no "latest")
 
 A release run operates on one exact tag, version and commit SHA. `release-plz.yml`
-finds the single tag pointing at the triggering commit (`gh …/git/matching-refs`,
-filtered by SHA — no ordering), then `scripts/verify-release-identity.sh` asserts
-that the checked-out commit, the manifest version, the tag name (derived from
-`.release-plz.toml`: `<tag_prefix>v<version>`, default `v<version>`) and the
-GitHub Release all agree, and refuses multiple tags at one commit. Any mismatch
-or any "latest"/glob selector fails the run. The privileged job checks out only
-that exact commit.
+finds the single tag pointing at the triggering commit, or — when a release PR
+was merged with a merge commit — at the release commit release-plz tagged,
+accepted only as the second parent of the merge with an identical tree. Then
+`scripts/verify-release-identity.sh` asserts that the checked-out commit, the
+manifest version, the tag name (derived from `.release-plz.toml`:
+`<tag_prefix>v<version>`, default `v<version>`) and the GitHub Release all
+agree, and refuses multiple tags at one commit. Any mismatch or any
+"latest"/glob selector fails the run. The privileged job checks out only that
+exact commit.
 
 ---
 
@@ -147,6 +149,7 @@ vulnerabilities with no published RustSec advisory at generation time.
 | `cargo-audit` 0.22.2 | RustSec vulnerability scan of `Cargo.lock`. (≥0.22.2 required: 0.21.x cannot parse CVSS 4.0 advisories in the live DB.) | PR + release |
 | `cargo-cyclonedx` 0.5.9 | CycloneDX SBOM generation. | PR + release |
 | CycloneDX CLI 0.32.0 | Authoritative SBOM schema validation (checksum-verified download). | PR + release |
+| `cargo-nextest` 0.9.143 | Runs the runtime regression matrix (`tests.yml`): each feature configuration exports to an in-process collector and the decoded payloads are asserted. | PR + push |
 
 Results appear in four GitHub-native places — no third-party service: workflow
 logs, the job summary (`$GITHUB_STEP_SUMMARY`), GitHub code scanning (SARIF from
@@ -224,6 +227,7 @@ re-evaluating the advisory.
 |---|---|
 | `just security` | `deny` + `audit` |
 | `just test-supply-chain` | Release-identity, SBOM-mapping, gate, determinism, checksum, content self-tests |
+| `just test-runtime-matrix` | Integration tests under every feature configuration CI runs (real exports over each transport, client and trust store) |
 | `just deny` / `just audit` | cargo-deny / cargo-audit |
 | `just publish-policy` | Assert crates.io-publishable policy |
 | `just binary-targets` | List binary/cdylib targets (empty = library) |
@@ -289,6 +293,7 @@ repository/organisation administrator in GitHub's UI. They are clearly separated
 - **Action pinning:** every third-party action is pinned to a full commit SHA with an inline tag comment (auditable in `.github/workflows/*`).
 - **Least-privilege permissions:** each workflow/job declares only the permissions it needs; default workflow tokens are read-only by intent (see below).
 - **Supply-chain gate as a check:** the `Supply chain` workflow always produces a check on PRs; the **`Supply chain / Gate (required)`** job is the stable final gate.
+- **Runtime regression matrix:** the `Tests` workflow runs `scripts/runtime-matrix.sh` on every pull request and push; each entry builds one feature set and asserts real exports, trace correlation and the shared resource.
 - **Publish policy:** `scripts/check-publish-policy.sh` asserts signal-kit is crates.io-publishable (Cargo.toml publishable + `release-plz.toml publish = true`).
 - **Dependabot:** `.github/dependabot.yml` keeps GitHub-Actions SHA pins and Cargo deps patched (grouped, labelled).
 

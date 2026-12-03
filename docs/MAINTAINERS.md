@@ -144,3 +144,29 @@ can be published). Instead, complete the existing release's assets:
 
 This is exactly how the published `0.1.0` release was completed after the
 supply-chain job was skipped by the (then-unfixed) annotated-tag resolution.
+
+## How runtime regressions are gated
+
+`cargo clippy` and `cargo check` prove the crate builds; they never ran an
+export. The defects behind 0.2.3 and 0.3.0 all compiled cleanly: a log
+processor that dropped its resource, a gRPC client that trusted no root, and an
+HTTP client that killed the export thread. The `Tests` workflow (`tests.yml`)
+therefore runs `scripts/runtime-matrix.sh` on every pull request and push: each
+entry builds one feature set and runs the integration tests it enables against
+an in-process collector (gRPC, HTTP/JSON, HTTP/protobuf, plain and TLS),
+asserting the decoded payloads. Add a feature configuration to the script's
+`CONFIGS` list; CI and `just test-runtime-matrix` read the same list.
+
+Integration tests that call `signal_kit::init` live in separate binaries (one
+process-wide subscriber per process) and share `tests/support/`.
+
+## Why a merged release PR used to skip the supply-chain job
+
+release-plz tags the release commit it authored — the head of the release PR —
+not the merge commit that the push to `main` carries. Until the identity
+resolution accepted the merged head (second parent with an identical tree), it
+found no tag at `$GITHUB_SHA`, reported "nothing to publish" and skipped
+`release-supply-chain`. `0.2.0` and `0.2.2` were published that way and still
+carry no assets; `0.2.3` had its assets attached with the manual dispatch
+below. Should a release ever show an empty asset list again, the same dispatch
+completes it.
