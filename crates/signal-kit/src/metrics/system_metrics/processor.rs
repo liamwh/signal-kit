@@ -48,7 +48,7 @@ pub fn register_processor_metrics(meter: &Meter) {
             // Per-CPU usage
             for (i, cpu) in sys.cpus().iter().enumerate() {
                 observer.observe(
-                    cpu.cpu_usage() as f64,
+                    cpu.usage() as f64,
                     &[KeyValue::new("cpu", format!("cpu{i}"))],
                 );
             }

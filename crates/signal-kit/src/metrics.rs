@@ -1,4 +1,4 @@
-use crate::{OBSERVABILITY_EXPORT_INTERVAL, traces::resource};
+use crate::OBSERVABILITY_EXPORT_INTERVAL;
 
 /// System Metrics
 #[cfg(feature = "system")]
@@ -30,12 +30,18 @@ use opentelemetry_sdk::metrics::{MeterProviderBuilder, SdkMeterProvider};
 use super::observability::{MetricsInitCallback, MetricsInitContext, MetricsInitError};
 
 /// Initialize the meter provider for the given service with metrics callbacks.
+///
+/// # Arguments
+///
+/// * `resource` - The resource shared by every signal of this process.
+/// * `metrics_init_callbacks` - Callbacks run with the configured meter.
+/// * `otel_runtime` - The runtime driving the periodic reader.
 pub(crate) fn init_meter_provider_with_callbacks(
-    service_name: &str,
+    resource: opentelemetry_sdk::Resource,
     metrics_init_callbacks: Vec<MetricsInitCallback>,
     otel_runtime: &crate::otel_runtime::SignalKitOtelRuntime,
 ) -> Result<SdkMeterProvider, MetricsInitError> {
-    let mut meter_provider = MeterProviderBuilder::default().with_resource(resource(service_name));
+    let mut meter_provider = MeterProviderBuilder::default().with_resource(resource);
 
     let export_enabled = crate::get_otlp_endpoint("metrics").is_some();
 
@@ -63,7 +69,7 @@ pub(crate) fn init_meter_provider_with_callbacks(
 
     global::set_meter_provider(meter_provider.clone());
 
-    init_metrics();
+    init_metrics()?;
 
     // Execute metrics initialization callbacks
     if !metrics_init_callbacks.is_empty() {
@@ -85,20 +91,29 @@ pub(crate) fn init_meter_provider_with_callbacks(
     Ok(meter_provider)
 }
 
-// Initialize all metrics
+/// Describe a failure to read the host information a metric is derived from.
+#[cfg(any(feature = "system", feature = "process"))]
+pub(crate) fn host_information_unavailable(source: impl std::fmt::Display) -> MetricsInitError {
+    MetricsInitError::Initialization {
+        message: format!("host information unavailable: {source}"),
+    }
+}
+
 /// Initialize all metrics for the given service.
 ///
-/// # Arguments
+/// # Errors
 ///
-/// * `service_name` - The name of the service to initialize the metrics for.
-fn init_metrics() {
+/// Returns an error when the host information behind the `system` or `process`
+/// metrics cannot be read.
+fn init_metrics() -> Result<(), MetricsInitError> {
     let _meter = global::meter(env!("CARGO_PKG_NAME"));
 
     // system
     #[cfg(feature = "system")]
-    init_system_metrics(&_meter);
+    init_system_metrics(&_meter)?;
     #[cfg(feature = "process")]
-    init_process_metrics(&_meter);
+    init_process_metrics(&_meter)?;
     #[cfg(feature = "http")]
     init_http_server_metrics(&_meter);
+    Ok(())
 }

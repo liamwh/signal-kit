@@ -17,11 +17,12 @@
 //! signal path is appended automatically), so signal-kit adds no endpoint
 //! handling of its own.
 //!
-//! HTTP transports additionally require an HTTP client feature
-//! (`reqwest-client`, `reqwest-blocking-client` or
-//! `reqwest-rustls-webpki-roots`); unsupported combinations fail at
-//! initialisation with an explicit remediation message instead of silently
-//! exporting nothing.
+//! HTTP transports additionally require an HTTP client feature (`reqwest-client`
+//! or `hyper-client`). The blocking reqwest client drives its own runtime and
+//! cannot run on signal-kit's export runtime, so on its own it is refused too.
+//! The TLS features only add a TLS stack and are not clients. Unsupported
+//! combinations fail at initialisation with an explicit remediation message
+//! instead of silently exporting nothing.
 
 /// The OTLP transport used to export one signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,12 +123,26 @@ pub(crate) fn assert_transport_supported(transport: OtlpTransport, signal: &str)
 		&& !cfg!(any(
 			feature = "reqwest-client",
 			feature = "reqwest-blocking-client",
-			feature = "reqwest-rustls-webpki-roots",
 			feature = "hyper-client"
 		))
 	{
 		panic!(
-			"OTLP protocol '{}' selected for signal '{signal}' but no HTTP client is compiled; enable one of signal-kit's client features: reqwest-client, reqwest-blocking-client, reqwest-rustls-webpki-roots",
+			"OTLP protocol '{}' selected for signal '{signal}' but no HTTP client is compiled; enable one of signal-kit's client features: reqwest-client or hyper-client",
+			transport.protocol_token()
+		);
+	}
+	// The blocking reqwest client drives its own runtime and cannot run on
+	// signal-kit's export runtime. opentelemetry-otlp only picks it when it is
+	// the sole compiled client, so refuse that combination up front.
+	if matches!(transport, OtlpTransport::HttpProtobuf | OtlpTransport::HttpJson)
+		&& cfg!(all(
+			feature = "reqwest-blocking-client",
+			not(feature = "reqwest-client"),
+			not(feature = "hyper-client")
+		))
+	{
+		panic!(
+			"OTLP protocol '{}' selected for signal '{signal}' but its only HTTP client is reqwest-blocking-client, which cannot run on signal-kit's export runtime; enable reqwest-client or hyper-client instead",
 			transport.protocol_token()
 		);
 	}
@@ -146,9 +161,11 @@ use opentelemetry_otlp::Protocol;
 
 fn http_protocol(transport: OtlpTransport) -> Protocol {
 	match transport {
+		#[cfg(feature = "http-json")]
 		OtlpTransport::HttpJson => Protocol::HttpJson,
+		#[cfg(feature = "http-proto")]
 		OtlpTransport::HttpProtobuf => Protocol::HttpBinary,
-		OtlpTransport::Grpc => unreachable!("gRPC transport does not use an HTTP protocol"),
+		_ => unreachable!("gRPC transport does not use an HTTP protocol"),
 	}
 }
 
@@ -177,8 +194,7 @@ pub(crate) mod span_exporter {
 
 	#[cfg(feature = "grpc-tonic")]
 	fn grpc(_transport: OtlpTransport) -> Result<opentelemetry_otlp::SpanExporter, String> {
-		opentelemetry_otlp::SpanExporter::builder()
-			.with_tonic()
+		super::with_grpc_tls(opentelemetry_otlp::SpanExporter::builder().with_tonic(), "traces")
 			.build()
 			.map_err(|error| error.to_string())
 	}
@@ -233,8 +249,7 @@ pub(crate) mod log_exporter {
 
 	#[cfg(feature = "grpc-tonic")]
 	fn grpc(_transport: OtlpTransport) -> Result<opentelemetry_otlp::LogExporter, String> {
-		opentelemetry_otlp::LogExporter::builder()
-			.with_tonic()
+		super::with_grpc_tls(opentelemetry_otlp::LogExporter::builder().with_tonic(), "logs")
 			.build()
 			.map_err(|error| error.to_string())
 	}
@@ -290,8 +305,7 @@ pub(crate) mod metric_exporter {
 
 	#[cfg(feature = "grpc-tonic")]
 	fn grpc(_transport: OtlpTransport) -> Result<opentelemetry_otlp::MetricExporter, String> {
-		opentelemetry_otlp::MetricExporter::builder()
-			.with_tonic()
+		super::with_grpc_tls(opentelemetry_otlp::MetricExporter::builder().with_tonic(), "metrics")
 			.with_temporality(opentelemetry_sdk::metrics::Temporality::default())
 			.build()
 			.map_err(|error| error.to_string())
@@ -323,4 +337,39 @@ pub(crate) mod metric_exporter {
 	) -> Result<opentelemetry_otlp::MetricExporter, String> {
 		Err("HTTP transport requires the http-proto or http-json feature".to_string())
 	}
+}
+
+/// Make ring the process-wide rustls provider for the reqwest clients.
+///
+/// `reqwest-rustls` compiles reqwest without a provider so that ring remains
+/// the only provider; reqwest then needs an installed default. A provider the
+/// application installed first wins.
+#[cfg(feature = "reqwest-rustls")]
+pub(crate) fn install_reqwest_crypto_provider() {
+	let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Configure the gRPC client's trust store for `https` endpoints.
+///
+/// opentelemetry-otlp leaves tonic's `ClientTlsConfig` at its default, which
+/// trusts no root, so the compiled root-store features have to be applied
+/// explicitly. A TLS configuration forces TLS, hence only for `https`.
+#[cfg(feature = "grpc-tonic")]
+#[cfg_attr(
+	not(any(feature = "tls-roots", feature = "tls-webpki-roots")),
+	allow(unused_variables)
+)]
+pub(crate) fn with_grpc_tls<E: opentelemetry_otlp::WithTonicConfig>(exporter: E, signal: &str) -> E {
+	#[cfg(any(feature = "tls-roots", feature = "tls-webpki-roots"))]
+	if crate::get_otlp_endpoint(signal)
+		.is_some_and(|endpoint| endpoint.trim_start().to_ascii_lowercase().starts_with("https://"))
+	{
+		let tls = opentelemetry_otlp::tonic_types::transport::ClientTlsConfig::new();
+		#[cfg(feature = "tls-roots")]
+		let tls = tls.with_native_roots();
+		#[cfg(feature = "tls-webpki-roots")]
+		let tls = tls.with_webpki_roots();
+		return exporter.with_tls_config(tls);
+	}
+	exporter
 }

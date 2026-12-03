@@ -21,7 +21,7 @@ pub fn register_disk_metrics(meter: &Meter) {
             let mut disks = disks_clone.write();
             disks.refresh(true);
 
-            for disk in disks.list() {
+            for disk in disks.iter() {
                 let total = disk.total_space();
                 let available = disk.available_space();
                 let used = total.saturating_sub(available);
@@ -64,7 +64,7 @@ pub fn register_disk_metrics(meter: &Meter) {
             let mut disks = disks_clone.write();
             disks.refresh(true);
 
-            for disk in disks.list() {
+            for disk in disks.iter() {
                 let total = disk.total_space() as f64;
                 if total > 0.0 {
                     let available = disk.available_space() as f64;
@@ -112,7 +112,7 @@ pub fn register_disk_metrics(meter: &Meter) {
             let mut disks = disks_clone.write();
             disks.refresh(true);
 
-            for disk in disks.list() {
+            for disk in disks.iter() {
                 observer.observe(
                     disk.total_space(),
                     &[

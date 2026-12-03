@@ -4,7 +4,10 @@
 //! tracing subscriber. The receiver decodes the OTLP/JSON body and asserts the
 //! emitted span arrived with its resource attributes — not merely a 200.
 
-#![cfg(all(feature = "http-json", feature = "reqwest-rustls-webpki-roots"))]
+#![cfg(all(
+	feature = "http-json",
+	any(feature = "reqwest-client", feature = "hyper-client")
+))]
 
 use std::sync::Arc;
 

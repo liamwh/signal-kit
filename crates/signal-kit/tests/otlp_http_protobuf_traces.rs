@@ -5,7 +5,10 @@
 //! `ExportTraceServiceRequest` and asserts the emitted span arrived — not
 //! merely a 200 response.
 
-#![cfg(all(feature = "http-proto", feature = "reqwest-rustls-webpki-roots"))]
+#![cfg(all(
+	feature = "http-proto",
+	any(feature = "reqwest-client", feature = "hyper-client")
+))]
 
 use prost::Message;
 

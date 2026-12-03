@@ -7,6 +7,7 @@ mod processor;
 
 use std::sync::{Arc, OnceLock};
 
+use super::MetricsInitError;
 use disk::*;
 use general::*;
 use memory::*;
@@ -30,15 +31,26 @@ pub static DISKS: OnceLock<Arc<RwLock<Disks>>> = OnceLock::new();
 pub static NETWORKS: OnceLock<Arc<RwLock<Networks>>> = OnceLock::new();
 
 /// Initialize the system metrics collection service and register observable
-/// callbacks
-pub fn init_system_metrics(meter: &Meter) {
-    let system = Arc::new(RwLock::new(System::new_all()));
+/// callbacks.
+///
+/// # Errors
+///
+/// Returns an error when the host refuses to provide the system, disk or
+/// network information the metrics are derived from.
+pub fn init_system_metrics(meter: &Meter) -> Result<(), MetricsInitError> {
+    let system = Arc::new(RwLock::new(
+        System::new_all().map_err(super::host_information_unavailable)?,
+    ));
     SYSTEM.get_or_init(|| system.clone());
 
-    let disks = Arc::new(RwLock::new(Disks::new_with_refreshed_list()));
+    let disks = Arc::new(RwLock::new(
+        Disks::new_with_refreshed_list().map_err(super::host_information_unavailable)?,
+    ));
     DISKS.get_or_init(|| disks.clone());
 
-    let networks = Arc::new(RwLock::new(Networks::new_with_refreshed_list()));
+    let networks = Arc::new(RwLock::new(
+        Networks::new_with_refreshed_list().map_err(super::host_information_unavailable)?,
+    ));
     NETWORKS.get_or_init(|| networks.clone());
 
     // General Metrics
@@ -61,6 +73,7 @@ pub fn init_system_metrics(meter: &Meter) {
 
     // Start a background task to periodically refresh system information
     start_refresh_task();
+    Ok(())
 }
 
 /// Start background task to periodically refresh system information
