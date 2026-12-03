@@ -14,6 +14,9 @@ use crate::traces::otel_resource_attributes::*;
 /// implements `shutdown` but not `shutdown_with_timeout`, whose trait default
 /// is a no-op — so provider shutdowns would silently skip flushing queued
 /// records. Forwarding the timeout variant to `shutdown` restores the drain.
+/// `set_resource` must be forwarded too: its trait default is a no-op, which
+/// would leave the async-runtime processor on the exporter's fallback resource
+/// (`service.name=unknown_service`) instead of the caller's resource.
 #[derive(Debug)]
 struct ShutdownFlushingLogProcessor {
     inner: opentelemetry_sdk::logs::log_processor_with_async_runtime::BatchLogProcessor<
@@ -32,6 +35,9 @@ impl opentelemetry_sdk::logs::LogProcessor for ShutdownFlushingLogProcessor {
     fn force_flush(&self) -> opentelemetry_sdk::error::OTelSdkResult {
         self.inner.force_flush()
     }
+    fn set_resource(&mut self, resource: &opentelemetry_sdk::Resource) {
+        self.inner.set_resource(resource);
+    }
     fn shutdown_with_timeout(
         &self,
         _timeout: std::time::Duration,
@@ -40,12 +46,25 @@ impl opentelemetry_sdk::logs::LogProcessor for ShutdownFlushingLogProcessor {
     }
 }
 
+/// Initialize the logging provider for the given service.
+///
+/// # Arguments
+///
+/// * `service_name` - The name of the service to initialize the logging
+///   provider for.
+/// * `additional_attributes` - The caller's resource attributes, merged into
+///   the log resource exactly as they are into the trace resource.
+/// * `otel_runtime` - The runtime driving the batch log processor.
 pub(crate) fn init_logging_provider(
     service_name: &str,
+    additional_attributes: &[opentelemetry::KeyValue],
     otel_runtime: &crate::otel_runtime::SignalKitOtelRuntime,
 ) -> SdkLoggerProvider {
     #[cfg_attr(not(feature = "logs-otlp"), allow(unused_mut))]
-    let mut builder = SdkLoggerProvider::builder().with_resource(resource(service_name));
+    let mut builder = SdkLoggerProvider::builder().with_resource(build_resource(
+        service_name,
+        additional_attributes.iter().cloned(),
+    ));
 
     #[cfg(all(
         feature = "logs-otlp",

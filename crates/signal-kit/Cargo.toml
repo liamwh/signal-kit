@@ -69,7 +69,9 @@ axum = { workspace = true }
 test-log = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile = { workspace = true}
-opentelemetry-proto = { version = "~0.31", features = ["trace", "gen-tonic-messages"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen"] }
+opentelemetry-proto = { version = "~0.31", features = ["trace", "logs", "metrics", "gen-tonic"] }
 prost = "0.14"
 serde_json = { workspace = true }
 
