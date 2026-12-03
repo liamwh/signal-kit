@@ -39,7 +39,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-signal-kit = "0.1"
+signal-kit = "0.3"
 ```
 
 Then in `main`:
@@ -57,6 +57,12 @@ Set the OTLP endpoint and you're exporting:
 ```sh
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 ```
+
+signal-kit 0.3 is built against the OpenTelemetry 0.33 crates (`opentelemetry`,
+`opentelemetry_sdk`, `opentelemetry-otlp`) and `tracing-opentelemetry` 0.34.
+Code that hands OpenTelemetry types to the builder — `opentelemetry::KeyValue`
+in `with_attributes`, or the `Meter` from `MetricsInitContext` — must depend on
+the same versions; two major versions of one type never unify.
 
 ## Your `tracing` code doesn't change
 
@@ -106,14 +112,45 @@ Everything is optional. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to enable export; leav
 Transport selection follows the OpenTelemetry specification: when no protocol
 variable is set, signal-kit uses gRPC whenever the `grpc-tonic` feature is
 compiled (the historical default), otherwise the available HTTP protocol
-feature. HTTP transports additionally need one HTTP client feature (`reqwest-client`,
-`reqwest-blocking-client`, `reqwest-rustls-webpki-roots` or `hyper-client`).
-Unsupported combinations — a protocol whose feature was not compiled in — fail
-at initialisation with a message naming the missing feature.
+feature. HTTP transports additionally need an HTTP client feature
+(`reqwest-client` or `hyper-client`). Unsupported combinations — a protocol
+whose feature was not compiled in, an HTTP protocol without a client, or the
+blocking reqwest client on its own — fail at initialisation with a message
+naming what to enable.
 
 Exporters run on a dedicated internal Tokio runtime, so initialisation works
-from any host context (async services, Tauri setup hooks, test harnesses) and
-`OtelGuard::shutdown` flushes every signal before the process exits.
+from any host context (async services, Tauri setup hooks, test harnesses).
+
+### TLS and trust stores
+
+Every TLS feature uses the same crypto provider (rustls with `ring`), so the
+features compose and signal-kit never pulls in aws-lc-rs.
+
+| Feature | Protects | Trust store |
+|---|---|---|
+| `tls-roots` (default) | gRPC | the operating system's roots (`SSL_CERT_FILE` and `SSL_CERT_DIR` are honoured) |
+| `tls-webpki-roots` | gRPC | the Mozilla roots bundled by tonic |
+| `reqwest-rustls` | HTTP | the operating system's roots, verified through the platform verifier |
+
+Add a private CA the way you would for any other TLS client: install it in the
+system store, or point `SSL_CERT_FILE` at it. With `reqwest-rustls`, ring
+becomes the process-wide rustls provider during initialisation unless the
+application installed one first, so install your own before `init` if you need
+a different one. `hyper-client` speaks plain HTTP only.
+
+### Graceful shutdown
+
+`OtelGuard::shutdown` flushes traces, then metrics, then logs: each exports
+what is still queued before its exporter is shut down, and a failed export is
+reported per signal in the returned error. Records wait at most 5s (traces,
+logs) or 15s (metrics) between scheduled exports.
+
+The OpenTelemetry SDK passes a 5s shutdown timeout, but its async-runtime
+processors ignore it: they wait for the final export, which is bounded by the
+export timeout instead — 30s per signal by default (`OTEL_BSP_EXPORT_TIMEOUT`,
+`OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT`). A hanging collector
+can therefore hold shutdown for up to 90s. An export that already failed on a
+scheduled flush is logged, not reported at shutdown.
 
 Crate-specific variables are namespaced under `SIGNAL_KIT_`:
 
@@ -147,13 +184,13 @@ Default features: `traces`, `metrics`, `fmt`, `grpc-tonic`, `tls-roots`.
 | `grpc-tonic` | gRPC transport via tonic (default transport) |
 | `http-proto` | OTLP/HTTP transport with protobuf payloads |
 | `http-json` | OTLP/HTTP transport with JSON payloads |
-| `reqwest-client` | reqwest HTTP client for the HTTP transports (native TLS) |
-| `reqwest-blocking-client` | Blocking reqwest HTTP client |
-| `reqwest-rustls-webpki-roots` | reqwest HTTP client with rustls + WebPKI roots |
-| `hyper-client` | hyper HTTP client |
-| `tls` | TLS support |
-| `tls-roots` | Native TLS root certificates (default) |
-| `tls-webpki-roots` | WebPKI root certificates |
+| `reqwest-client` | Async reqwest HTTP client for the HTTP transports |
+| `reqwest-blocking-client` | Blocking reqwest HTTP client; cannot drive the exporters on its own and is refused at initialisation |
+| `hyper-client` | hyper HTTP client (plain HTTP only) |
+| `reqwest-rustls` | TLS for the reqwest clients: rustls with ring, operating-system trust store |
+| `tls` | TLS for the gRPC transport: rustls with ring |
+| `tls-roots` | Native TLS root certificates for gRPC (default) |
+| `tls-webpki-roots` | Bundled Mozilla root certificates for gRPC |
 
 ## Examples
 
@@ -209,12 +246,28 @@ Or set `SIGNAL_KIT_STRUCTURED_LOGGING=true`.
 
 ## How it works
 
-1. Builds an OpenTelemetry `Resource` with your service name and attributes
-2. Creates trace, metric, and log providers with OTLP exporters (when an endpoint is configured)
+1. Builds one OpenTelemetry `Resource` with your service name and attributes
+2. Shares it between the trace, metric, and log providers, each with an OTLP exporter (when an endpoint is configured)
 3. Wires everything into a `tracing` subscriber — one layer per signal
 4. Returns an `OtelGuard` that holds providers alive and flushes on drop
 
 If no OTLP endpoint is set, exporters are skipped — you get local stdout logging with no network dependency. Perfect for development and tests.
+
+## Migrating from 0.2 to 0.3
+
+0.3 updates the OpenTelemetry stack (0.31 → 0.33) and the rest of the dependency tree, which changes consumer-facing types and a few behaviours.
+
+**Dependency versions.** signal-kit 0.3 is built against `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp` 0.33 and `tracing-opentelemetry` 0.34. If your crate passes OpenTelemetry types to signal-kit (for example `opentelemetry::KeyValue` to `with_attributes`, or code using the `Meter` from `MetricsInitContext`), depend on those same versions: a 0.31 `KeyValue` is a different type and no longer compiles. Related crates move with them — `opentelemetry-proto` 0.33, `tonic` 0.14, `reqwest` 0.13, `rustls` 0.23 with the `ring` provider.
+
+**Feature rename.** `reqwest-rustls-webpki-roots` is now `reqwest-rustls`. TLS for the reqwest clients is still rustls on `ring`, but certificates are now verified against the operating system's trust store instead of the bundled Mozilla roots: install `ca-certificates` in minimal containers, add private CAs to the system store, or point `SSL_CERT_FILE` at them.
+
+**gRPC TLS.** `tls-roots` and `tls-webpki-roots` are applied explicitly; with both enabled the gRPC client trusts both stores. Left to its defaults, opentelemetry-otlp 0.33 would trust no root at all.
+
+**One resource for every signal.** Builder attributes such as `service.namespace` or `service.version` — and the same `service.instance.id` — now reach metrics as well as traces and logs, with the same precedence. They stay on the resource; signal-kit does not turn them into instrument attributes.
+
+**HTTP clients.** An HTTP transport without an HTTP client, or with only `reqwest-blocking-client`, now fails at initialisation with remediation. The blocking client never worked on signal-kit's export runtime: before, the export thread panicked and every signal silently stopped exporting. Enable `reqwest-client` or `hyper-client`.
+
+**Host metrics.** With `system` or `process`, initialisation returns `OtelInitError::Metrics` when the host information cannot be read, instead of continuing with empty metrics. `system.network.packets` follows the semantic-convention rename to `system.network.packet.count`.
 
 ## Supply chain & security
 
@@ -227,6 +280,7 @@ just security          # cargo-deny + cargo-audit gate
 just test-supply-chain # release-identity / SBOM / gate self-tests
 just sbom              # generate the canonical CycloneDX SBOM
 just sbom-validate     # validate it against the CycloneDX schema
+just test-runtime-matrix # integration tests under every feature configuration CI runs
 ```
 
 See [SECURITY.md](SECURITY.md) for the full policy, exact release identity, SBOM scope, advisory policy, crates.io publishing, required branch check, and how to verify checksums, build provenance, and SBOM attestations. Maintainers should also see [docs/MAINTAINERS.md](docs/MAINTAINERS.md) for release-operation and recovery procedures.

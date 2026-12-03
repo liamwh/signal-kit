@@ -2,6 +2,11 @@
 //!
 //! These live outside the library because `signal-kit` forbids `unsafe_code`
 //! and Rust 2024 makes test-scoped environment mutation unsafe.
+//!
+//! Without any transport feature `resolve_otlp_transport` panics by design, so
+//! a build with none compiles no tests here (`observability_smoke` covers it).
+
+#![cfg(any(feature = "grpc-tonic", feature = "http-proto", feature = "http-json"))]
 
 use signal_kit::{OtlpTransport, resolve_otlp_transport};
 

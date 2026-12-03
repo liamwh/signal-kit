@@ -25,19 +25,20 @@ pub(crate) fn current_trace_id() -> String {
     }
 }
 
-// Construct TracerProvider for OpenTelemetryLayer with additional resource attributes
-pub(crate) fn init_tracer_provider_with_attributes(
-    service_name: &str,
-    additional_attributes: &[opentelemetry::KeyValue],
+/// Construct the tracer provider for the `OpenTelemetryLayer`.
+///
+/// # Arguments
+///
+/// * `resource` - The resource shared by every signal of this process.
+/// * `otel_runtime` - The runtime driving the batch span processor.
+pub(crate) fn init_tracer_provider(
+    resource: &opentelemetry_sdk::Resource,
     otel_runtime: &crate::otel_runtime::SignalKitOtelRuntime,
 ) -> SdkTracerProvider {
     let mut builder = SdkTracerProvider::builder()
         .with_sampler(Sampler::AlwaysOn)
         .with_id_generator(RandomIdGenerator::default())
-        .with_resource(build_resource(
-            service_name,
-            additional_attributes.iter().cloned(),
-        ));
+        .with_resource(resource.clone());
 
     // Check if OTLP endpoint is configured for traces
     #[cfg(all(

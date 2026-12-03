@@ -1,7 +1,7 @@
 use opentelemetry::{KeyValue, metrics::Meter};
 use opentelemetry_semantic_conventions::{
     attribute::{NETWORK_INTERFACE_NAME, NETWORK_IO_DIRECTION},
-    metric::{SYSTEM_NETWORK_ERRORS, SYSTEM_NETWORK_IO, SYSTEM_NETWORK_PACKETS},
+    metric::{SYSTEM_NETWORK_ERRORS, SYSTEM_NETWORK_IO, SYSTEM_NETWORK_PACKET_COUNT},
 };
 
 use super::NETWORKS;
@@ -21,6 +21,7 @@ pub fn register_network_metrics(meter: &Meter) {
             networks.refresh(true);
 
             for (interface_name, network) in networks.iter() {
+                let interface_name = interface_name.to_string_lossy().into_owned();
                 // Received bytes
                 observer.observe(
                     network.received(),
@@ -47,13 +48,14 @@ pub fn register_network_metrics(meter: &Meter) {
         .get()
         .expect("NETWORKS Should be initialized in the initialize system metrics functions");
     let _network_packets = meter
-        .u64_observable_gauge(SYSTEM_NETWORK_PACKETS)
+        .u64_observable_gauge(SYSTEM_NETWORK_PACKET_COUNT)
         .with_description("Network packets")
         .with_unit("{packet}")
         .with_callback(move |observer| {
             let networks = networks_clone.read();
 
             for (interface_name, network) in networks.iter() {
+                let interface_name = interface_name.to_string_lossy().into_owned();
                 // Received packets
                 observer.observe(
                     network.packets_received(),
@@ -87,6 +89,7 @@ pub fn register_network_metrics(meter: &Meter) {
             let networks = networks_clone.read();
 
             for (interface_name, network) in networks.iter() {
+                let interface_name = interface_name.to_string_lossy().into_owned();
                 // Received errors
                 observer.observe(
                     network.errors_on_received(),

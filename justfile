@@ -11,6 +11,12 @@ format-rust:
 lint-rust:
     @cargo clippy --all-targets --all-features --workspace
 
+# Run the integration tests under every feature configuration CI tests: real
+# exports over each transport, HTTP client and trust store (mirrors the `tests`
+# GitHub Actions workflow).
+test-runtime-matrix:
+    @bash scripts/runtime-matrix.sh
+
 # --- Supply chain ----------------------------------------------------------
 
 # Run the full dependency-policy + vulnerability gate locally (mirrors the

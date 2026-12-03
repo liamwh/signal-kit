@@ -379,21 +379,25 @@ impl ObservabilityBuilder {
             })?;
         let otel_runtime = export_runtime.adapter();
 
-        let tracer_provider = init_tracer_provider_with_attributes(
+        // `reqwest-rustls` ships reqwest without a crypto provider; ring becomes
+        // the process default unless the application installed one first.
+        #[cfg(feature = "reqwest-rustls")]
+        crate::transport::install_reqwest_crypto_provider();
+
+        // One resource, shared by all three signals: identical service
+        // identity (including `service.instance.id`) and attribute precedence
+        // on traces, metrics and logs.
+        let resource = build_resource(
             service_name.as_str(),
-            &self.additional_attributes,
-            &otel_runtime,
+            self.additional_attributes.iter().cloned(),
         );
+        let tracer_provider = init_tracer_provider(&resource, &otel_runtime);
         let meter_provider = init_meter_provider_with_callbacks(
-            service_name.as_str(),
+            resource.clone(),
             self.metrics_callbacks,
             &otel_runtime,
         )?;
-        let logger_provider = crate::logs::init_logging_provider(
-            service_name.as_str(),
-            &self.additional_attributes,
-            &otel_runtime,
-        );
+        let logger_provider = crate::logs::init_logging_provider(&resource, &otel_runtime);
 
         let tracer = tracer_provider.tracer(env!("CARGO_PKG_NAME"));
         let tracing_otlp_layer = OpenTelemetryLayer::new(tracer);

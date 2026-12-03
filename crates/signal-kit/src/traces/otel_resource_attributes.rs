@@ -37,14 +37,9 @@ static DEPLOYMENT_ENVIRONMENT: OnceLock<KeyValue> = OnceLock::new();
 pub fn get_service_key_values(service_name: &str) -> Vec<KeyValue> {
     let service_name_attribute =
         KeyValue::new(SERVICE_NAME, heck::ToKebabCase::to_kebab_case(service_name));
-    let service_instance_attribute = KeyValue::new(SERVICE_INSTANCE_ID, Ulid::new().to_string());
+    let service_instance_attribute =
+        KeyValue::new(SERVICE_INSTANCE_ID, Ulid::generate().to_string());
     vec![service_name_attribute, service_instance_attribute]
-}
-
-// Create a Resource that captures information about the entity for which
-// telemetry is recorded.
-pub(crate) fn resource(service_name: &str) -> Resource {
-    build_resource(service_name, [])
 }
 
 /// Create a Resource that captures information about the entity for which

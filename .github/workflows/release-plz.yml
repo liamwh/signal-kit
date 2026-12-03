@@ -59,9 +59,10 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
       # Resolve the exact release identity at this commit. No "latest", no
-      # creation-order: the tag is whichever tag points at $GITHUB_SHA. If
-      # release-plz made no release this push, tag is empty and the supply-chain
-      # job is skipped.
+      # creation-order: the tag is whichever tag points at $GITHUB_SHA, or at
+      # the release commit a merge commit brought in (identical tree). If
+      # release-plz made no release this push, tag is empty and the
+      # supply-chain job is skipped.
       - name: Resolve exact release identity
         id: resolve
         env:
@@ -70,18 +71,37 @@ jobs:
         run: |
           set -euo pipefail
           tag=""
+          release_sha="$GITHUB_SHA"
           # release-plz creates the tag synchronously, but allow a short retry
           # for API propagation.
           # Use repos/.../tags (NOT git/matching-refs/tags): the latter returns
           # the tag-OBJECT sha for annotated tags, which never equals the commit
-          # $GITHUB_SHA. repos/.../tags returns the dereferenced commit sha, so
+          # under test. repos/.../tags returns the dereferenced commit sha, so
           # it matches both lightweight and annotated tags.
+          tags_at() {
+            gh api "repos/${{ github.repository }}/tags?per_page=100" \
+              --jq "[.[] | select(.commit.sha==\"$1\")] | length" 2>/dev/null || echo 0
+          }
+          tag_at() {
+            gh api "repos/${{ github.repository }}/tags?per_page=100" \
+              --jq "[.[] | select(.commit.sha==\"$1\") | .name] | first" 2>/dev/null || true
+          }
           for _ in 1 2 3 4 5 6; do
-            tag="$(gh api "repos/${{ github.repository }}/tags?per_page=100" \
-                    --jq "[.[] | select(.commit.sha==\"$GITHUB_SHA\") | .name] | first" 2>/dev/null || true)"
+            tag="$(tag_at "$GITHUB_SHA")"
             [ -n "$tag" ] && break
             sleep 5
           done
+
+          # A release PR merged with a merge commit: release-plz tags the
+          # release commit (the merged head), not the merge commit. Accept that
+          # commit only as the second parent of HEAD with an identical tree, so
+          # the tagged content is exactly what main now carries.
+          if [ -z "$tag" ] && merged_head="$(git rev-parse --verify --quiet "HEAD^2")"; then
+            if [ "$(git rev-parse "${merged_head}^{tree}")" = "$(git rev-parse "HEAD^{tree}")" ]; then
+              tag="$(tag_at "$merged_head")"
+              [ -n "$tag" ] && release_sha="$merged_head"
+            fi
+          fi
 
           if [ -z "$tag" ]; then
             echo "No release tag at $GITHUB_SHA — nothing to publish this run."
@@ -93,10 +113,9 @@ jobs:
             exit 0
           fi
 
-          # Exactly one tag must point at this commit (no ambiguity).
-          count="$(gh api "repos/${{ github.repository }}/tags?per_page=100" \
-                    --jq "[.[] | select(.commit.sha==\"$GITHUB_SHA\")] | length")"
-          [ "$count" -eq 1 ] || { echo "::error::$count tags point at $GITHUB_SHA; refusing ambiguous release"; exit 1; }
+          # Exactly one tag must point at the release commit (no ambiguity).
+          count="$(tags_at "$release_sha")"
+          [ "$count" -eq 1 ] || { echo "::error::$count tags point at $release_sha; refusing ambiguous release"; exit 1; }
 
           version="$(cargo metadata --no-deps --format-version 1 \
                       | jq -r '.packages[] | select(.name=="signal-kit") | .version')"
@@ -107,11 +126,11 @@ jobs:
           expected="$(expected_release_tag "$version")"
           [ "$tag" = "$expected" ] || { echo "::error::tag '$tag' != expected '$expected' (derived from release-plz config)"; exit 1; }
 
-          echo "Resolved release: tag=$tag version=$version sha=$GITHUB_SHA"
+          echo "Resolved release: tag=$tag version=$version sha=$release_sha"
           {
             echo "tag=$tag"
             echo "version=$version"
-            echo "sha=$GITHUB_SHA"
+            echo "sha=$release_sha"
           } >> "$GITHUB_OUTPUT"
 
   # Invoke the reusable, privileged release-supply-chain workflow with the exact

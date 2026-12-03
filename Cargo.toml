@@ -13,16 +13,16 @@ heck = { version = "^0.5" }
 http = "^1"
 http-body = "^1"
 # OpenTelemetry crates use ~ versions to allow for patch version changes instead of ^ versions which allow for minor version changes
-opentelemetry = { version = "~0.31", features = [
+opentelemetry = { version = "~0.33", features = [
     "logs",
     "trace",
     "metrics",
     "tracing",
 ] }
 tempfile = { version = "3" }
-opentelemetry-appender-tracing = { version = "~0.31" }
-opentelemetry-otlp = { version = "~0.31", default-features = false, features = ["tokio"] }
-opentelemetry_sdk = { version = "~0.31", features = [
+opentelemetry-appender-tracing = { version = "~0.33" }
+opentelemetry-otlp = { version = "~0.33", default-features = false, features = ["tokio"] }
+opentelemetry_sdk = { version = "~0.33", features = [
     "rt-tokio",
     "logs",
     "metrics",
@@ -31,12 +31,12 @@ opentelemetry_sdk = { version = "~0.31", features = [
     "experimental_metrics_periodicreader_with_async_runtime",
     "experimental_logs_batch_log_processor_with_async_runtime",
 ] }
-opentelemetry-semantic-conventions = { version = "~0.31", features = [
+opentelemetry-semantic-conventions = { version = "~0.33", features = [
     "semconv_experimental",
 ] }
-opentelemetry-stdout = { version = "~0.31", features = ["trace", "metrics"] }
-parking_lot = { version = "^0.12" }
-sysinfo = "^0.39"
+opentelemetry-stdout = { version = "~0.33", features = ["trace", "metrics"] }
+parking_lot = { version = "^0.13" }
+sysinfo = "^0.40"
 test-log = "^0.2"
 tokio = "^1"
 tower = "^0.5.2"
@@ -44,9 +44,9 @@ tracing = { version = "~0.1", features = ["log"] }
 tracing-appender = { version = "^0.2" }
 tracing-core = { version = "^0.1"}
 tracing-error = "^0.2"
-tracing-opentelemetry = "^0.32"  # NOTE: as of 12/18/25, this should be 0.1.0 versions ahead of other opentelemetry crate versions
+tracing-opentelemetry = "~0.34"  # NOTE: as of 12/03/26, this should be 0.1.0 versions ahead of other opentelemetry crate versions
 tracing-subscriber = { version = "~0.3", features = ["registry", "smallvec", "tracing-log", "ansi", "env-filter", "fmt", "json"] }
-ulid = { version = "^1", features = ["serde"] }
+ulid = "^3"
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
 thiserror = "~2.0"

@@ -8,6 +8,7 @@ use parking_lot::RwLock;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::time;
 
+use super::MetricsInitError;
 use crate::OBSERVABILITY_EXPORT_INTERVAL;
 
 /// Global cached system information for process metrics
@@ -15,13 +16,20 @@ static SYSTEM: OnceLock<Arc<RwLock<System>>> = OnceLock::new();
 static START_TIME: OnceLock<SystemTime> = OnceLock::new();
 
 /// Initialize the process metrics collection service and register observable
-/// callbacks
-pub fn init_process_metrics(meter: &Meter) {
+/// callbacks.
+///
+/// # Errors
+///
+/// Returns an error when the host refuses to provide the process information
+/// the metrics are derived from.
+pub fn init_process_metrics(meter: &Meter) -> Result<(), MetricsInitError> {
     // Record process start time
     START_TIME.get_or_init(SystemTime::now);
 
     // Create and initialize the system info
-    let system = Arc::new(RwLock::new(System::new_all()));
+    let system = Arc::new(RwLock::new(
+        System::new_all().map_err(super::host_information_unavailable)?,
+    ));
     SYSTEM.get_or_init(|| system.clone());
 
     // Get the current process ID
@@ -370,6 +378,8 @@ pub fn init_process_metrics(meter: &Meter) {
             }
         }
     });
+
+    Ok(())
 }
 
 /// Simple, synchronous access to system information for process metrics
