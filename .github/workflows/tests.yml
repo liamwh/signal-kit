@@ -1,0 +1,103 @@
+# Runtime regression matrix for signal-kit.
+#
+# The supply-chain workflow gates dependencies; this one gates behaviour. Each
+# matrix entry builds the crate with one feature set and runs the integration
+# tests that configuration enables: real exports to in-process collectors over
+# every transport, HTTP client and trust store, with the decoded payloads
+# asserted (one shared resource, trace correlation, shutdown flush). The
+# entries live in scripts/runtime-matrix.sh, so CI and
+# `just test-runtime-matrix` run the same list.
+#
+# Third-party actions are pinned to full commit SHAs (SECURITY.md).
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NEXTEST_VERSION: 0.9.143
+
+jobs:
+  list:
+    name: List configurations
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      configs: ${{ steps.list.outputs.configs }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: List the feature configurations
+        id: list
+        shell: bash
+        run: echo "configs=$(scripts/runtime-matrix.sh --list)" >> "$GITHUB_OUTPUT"
+
+  runtime:
+    name: nextest (${{ matrix.config.name }})
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: ${{ fromJson(needs.list.outputs.configs) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Install cargo-nextest (pinned)
+        uses: taiki-e/install-action@0eee80d37f55e834144deec670972c19e81a85b0 # v2.56.0
+        with:
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - name: Cache cargo registry
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-v1
+          restore-keys: cargo-registry-${{ runner.os }}-
+      - name: Run the runtime tests
+        shell: bash
+        run: scripts/runtime-matrix.sh "${{ matrix.config.name }}"
+
+  clippy:
+    name: Clippy (-D warnings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - name: Cache cargo registry
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-v1
+          restore-keys: cargo-registry-${{ runner.os }}-
+      - name: Clippy, default features
+        run: cargo clippy -p signal-kit --all-targets --locked -- -D warnings
+      - name: Clippy, all features
+        run: cargo clippy -p signal-kit --all-targets --all-features --locked -- -D warnings
