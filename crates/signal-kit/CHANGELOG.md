@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/liamwh/signal-kit/compare/v0.2.2...v0.2.3) - 2026-12-03
+
+### Fixed
+
+- *(logs)* attach builder resource attributes to exported log records
+- *(logs)* forward the resource to the batch log processor
+
 ## [0.2.2](https://github.com/liamwh/signal-kit/compare/v0.2.1...v0.2.2) - 2026-11-09
 
 ### Fixed
