@@ -21,12 +21,13 @@ opentelemetry-appender-tracing = { workspace = true }
 opentelemetry-otlp = { workspace = true, default-features = false, features = ["tokio"] }
 opentelemetry-semantic-conventions = { workspace = true }
 parking_lot = { workspace = true }
-# `reqwest-rustls` keeps the reqwest clients on ring, the crypto provider the
-# gRPC TLS features select too. opentelemetry-otlp's own `reqwest-rustls`
-# feature selects aws-lc-rs instead; combined with a tonic TLS feature that
-# leaves rustls with two providers, and the first gRPC handshake panics.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+# A version floor, not a code dependency: rustls 0.23.48 is the first release
+# whose aws-lc-rs provider offers X25519MLKEM768 first whatever features are
+# compiled (earlier releases ranked the hybrid group last unless
+# `prefer-post-quantum` was enabled on the path). The transitive requirements
+# still allow 0.23.4, so an existing lockfile would otherwise keep the
+# classical-first order.
+rustls = { version = "0.23.48", default-features = false, optional = true }
 sysinfo = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync"] }
 tower = { workspace = true, optional = true }
@@ -68,12 +69,14 @@ http-json = ["opentelemetry-otlp/http-json"]
 reqwest-client = ["opentelemetry-otlp/reqwest-client"]
 reqwest-blocking-client = ["opentelemetry-otlp/reqwest-blocking-client"]
 hyper-client = ["opentelemetry-otlp/hyper-client"]
-# TLS: every signal-kit feature selects the ring crypto provider, so the
-# features compose. `reqwest-rustls` adds TLS to the reqwest clients with the
+# TLS: every feature selects the aws-lc-rs crypto provider, so the features
+# compose. None installs a process-wide rustls provider: the exporters use the
+# one the application installed, otherwise one that stays local to the
+# exporter. `reqwest-rustls` adds TLS to the reqwest clients with the
 # operating system's trust store; `tls*` add TLS to the gRPC client with
 # native (`tls-roots`) or bundled Mozilla (`tls-webpki-roots`) roots.
-reqwest-rustls = ["dep:reqwest", "dep:rustls"]
-tls = ["opentelemetry-otlp/tls-ring"]
+reqwest-rustls = ["dep:rustls", "opentelemetry-otlp/reqwest-rustls"]
+tls = ["dep:rustls", "opentelemetry-otlp/tls-aws-lc"]
 tls-roots = ["tls", "opentelemetry-otlp/tls-roots"]
 tls-webpki-roots = ["tls", "opentelemetry-otlp/tls-webpki-roots"]
 
@@ -83,15 +86,20 @@ test-log = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile = { workspace = true}
 tokio-stream = { version = "0.1", features = ["net"] }
-tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen", "tls-ring"] }
+tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen"] }
 opentelemetry-proto = { version = "~0.33", features = ["trace", "logs", "metrics", "gen-tonic"] }
 prost = "0.14"
 serde_json = { workspace = true }
-# Local TLS endpoints for the HTTPS and gRPC-over-TLS runtime tests.
+# Local TLS endpoints for the HTTPS and gRPC-over-TLS runtime tests. Both
+# rustls providers are compiled so a test can pin its endpoint to one
+# explicitly: aws-lc-rs negotiates the hybrid group, ring is a classical-only
+# peer and stands in for a provider the application installed.
 rcgen = "0.14"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "ring", "tls12"] }
 hyper-util = { version = "0.1", features = ["tokio", "service", "server-auto"] }
+# The application's own HTTP client in the provider-ownership tests.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [lints]
 workspace = true

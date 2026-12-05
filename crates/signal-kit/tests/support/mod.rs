@@ -7,6 +7,8 @@
 
 pub mod otlp_grpc;
 pub mod otlp_json;
+pub mod otlp_proto;
+pub mod scenario;
 pub mod tls;
 
 use std::collections::HashMap;
@@ -91,19 +93,44 @@ pub(crate) fn assert_one_shared_resource(
     );
 }
 
-/// Point signal-kit at `endpoint` with `protocol` and the probe's resource
-/// environment (`ENVIRONMENT`, `OTEL_RESOURCE_ATTRIBUTES`).
-pub fn configure_endpoint(endpoint: String, protocol: &str) {
+/// Give the probe its resource environment (`ENVIRONMENT`,
+/// `OTEL_RESOURCE_ATTRIBUTES`).
+pub fn configure_resource() {
     // SAFETY: test-only environment mutation before initialisation.
     unsafe {
-        std::env::set_var("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint);
-        std::env::set_var("OTEL_EXPORTER_OTLP_PROTOCOL", protocol);
         std::env::set_var("ENVIRONMENT", PROBE.deployment_environment);
         std::env::set_var(
             "OTEL_RESOURCE_ATTRIBUTES",
             format!("{}=environment", PROBE.environment_attribute),
         );
     }
+}
+
+/// Point every signal at `endpoint` with `protocol`, and give the probe its
+/// resource environment.
+pub fn configure_endpoint(endpoint: String, protocol: &str) {
+    // SAFETY: test-only environment mutation before initialisation.
+    unsafe {
+        std::env::set_var("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint);
+        std::env::set_var("OTEL_EXPORTER_OTLP_PROTOCOL", protocol);
+    }
+    configure_resource();
+}
+
+/// Point each signal (in `TRACES`, `METRICS`, `LOGS`) at its own `endpoint`
+/// with its own `protocol`, and give the probe its resource environment. A
+/// general endpoint or protocol from the environment must not apply.
+pub fn configure_signals(signals: &[(&str, &str, &str)]) {
+    // SAFETY: test-only environment mutation before initialisation.
+    unsafe {
+        std::env::remove_var("OTEL_EXPORTER_OTLP_ENDPOINT");
+        std::env::remove_var("OTEL_EXPORTER_OTLP_PROTOCOL");
+        for (signal, endpoint, protocol) in signals {
+            std::env::set_var(format!("OTEL_EXPORTER_OTLP_{signal}_ENDPOINT"), endpoint);
+            std::env::set_var(format!("OTEL_EXPORTER_OTLP_{signal}_PROTOCOL"), protocol);
+        }
+    }
+    configure_resource();
 }
 
 /// Initialise signal-kit with the probe's builder attributes.

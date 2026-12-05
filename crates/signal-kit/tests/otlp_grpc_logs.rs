@@ -23,7 +23,7 @@ async fn grpc_transport_exports_logs_with_the_caller_resource() {
     let (collector, mut exports) = otlp_grpc::Collector::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(collector.serve(listener, None));
+    let server = tokio::spawn(collector.serve(listener));
 
     let guard = emit_probe(format!("http://{address}"), "grpc");
     otlp_grpc::assert_still_queued(&mut exports).await;

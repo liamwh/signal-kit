@@ -379,11 +379,6 @@ impl ObservabilityBuilder {
             })?;
         let otel_runtime = export_runtime.adapter();
 
-        // `reqwest-rustls` ships reqwest without a crypto provider; ring becomes
-        // the process default unless the application installed one first.
-        #[cfg(feature = "reqwest-rustls")]
-        crate::transport::install_reqwest_crypto_provider();
-
         // One resource, shared by all three signals: identical service
         // identity (including `service.instance.id`) and attribute precedence
         // on traces, metrics and logs.

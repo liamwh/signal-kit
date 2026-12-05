@@ -46,26 +46,35 @@ impl Collector {
         (Arc::new(Self { exports }), receiver)
     }
 
-    /// Serve the three OTLP services on `listener`, over TLS when `tls` is
-    /// given, until the task is aborted.
-    pub async fn serve(
-        self: Arc<Self>,
-        listener: tokio::net::TcpListener,
-        tls: Option<tonic::transport::ServerTlsConfig>,
-    ) {
-        let mut server = tonic::transport::Server::builder();
-        if let Some(tls) = tls {
-            server = server
-                .tls_config(tls)
-                .expect("the server TLS configuration is valid");
-        }
-        server
+    /// Serve the three OTLP services on `listener` until the task is aborted.
+    pub async fn serve(self: Arc<Self>, listener: tokio::net::TcpListener) {
+        tonic::transport::Server::builder()
             .add_service(LogsServiceServer::from_arc(self.clone()))
             .add_service(TraceServiceServer::from_arc(self.clone()))
             .add_service(MetricsServiceServer::from_arc(self))
             .serve_with_incoming(TcpListenerStream::new(listener))
             .await
             .expect("the collector keeps serving");
+    }
+
+    /// [`Self::serve`] behind TLS: `listener` terminates TLS with `config`,
+    /// on the provider the test chose, and relays to the collector, recording
+    /// each connection's negotiated key-exchange group. tonic's own
+    /// `ServerTlsConfig` would pick the provider implicitly.
+    pub async fn serve_tls(
+        self: Arc<Self>,
+        listener: tokio::net::TcpListener,
+        config: Arc<rustls::ServerConfig>,
+        groups: super::tls::NegotiatedGroups,
+    ) {
+        let plaintext = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the collector's plaintext listener binds");
+        let target = plaintext
+            .local_addr()
+            .expect("the collector's listener has an address");
+        tokio::spawn(self.serve(plaintext));
+        super::tls::serve_tls_proxy(listener, config, target, groups).await;
     }
 
     fn record(&self, export: Export) {
@@ -115,7 +124,7 @@ impl MetricsService for Collector {
 }
 
 /// The string body of a log record.
-fn body(record: &LogRecord) -> Option<&str> {
+pub(crate) fn body(record: &LogRecord) -> Option<&str> {
     match record.body.as_ref()?.value.as_ref()? {
         Value::StringValue(body) => Some(body),
         _ => None,
@@ -123,7 +132,7 @@ fn body(record: &LogRecord) -> Option<&str> {
 }
 
 /// String-valued attributes of a protobuf `Resource`.
-fn string_attributes(resource: Option<&Resource>) -> HashMap<String, String> {
+pub(crate) fn resource_attributes(resource: Option<&Resource>) -> HashMap<String, String> {
     resource
         .map(|resource| resource.attributes.as_slice())
         .unwrap_or_default()
@@ -167,7 +176,7 @@ pub async fn assert_shared_resource(
             Export::Logs(request) => {
                 for resource_logs in request.resource_logs {
                     // Every log export carries the caller's resource, never the fallback.
-                    let resource = string_attributes(resource_logs.resource.as_ref());
+                    let resource = resource_attributes(resource_logs.resource.as_ref());
                     assert_resource(&resource, "logs", expected);
                     if let Some(record) = resource_logs
                         .scope_logs
@@ -181,7 +190,7 @@ pub async fn assert_shared_resource(
             }
             Export::Traces(request) => {
                 for resource_spans in request.resource_spans {
-                    let resource = string_attributes(resource_spans.resource.as_ref());
+                    let resource = resource_attributes(resource_spans.resource.as_ref());
                     assert_resource(&resource, "traces", expected);
                     if let Some(span) = resource_spans
                         .scope_spans
@@ -195,7 +204,7 @@ pub async fn assert_shared_resource(
             }
             Export::Metrics(request) => {
                 for resource_metrics in request.resource_metrics {
-                    let resource = string_attributes(resource_metrics.resource.as_ref());
+                    let resource = resource_attributes(resource_metrics.resource.as_ref());
                     assert_resource(&resource, "metrics", expected);
                     if let Some(counter) = resource_metrics
                         .scope_metrics

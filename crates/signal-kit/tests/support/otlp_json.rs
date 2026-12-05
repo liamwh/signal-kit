@@ -48,7 +48,7 @@ pub fn receiver() -> (Router, mpsc::UnboundedReceiver<ReceivedExport>) {
 }
 
 /// String-valued attributes of an OTLP/JSON `resource` object.
-fn string_attributes(resource: Option<&Value>) -> HashMap<String, String> {
+pub(crate) fn resource_attributes(resource: Option<&Value>) -> HashMap<String, String> {
     resource
         .and_then(|resource| resource["attributes"].as_array())
         .into_iter()
@@ -63,7 +63,7 @@ fn string_attributes(resource: Option<&Value>) -> HashMap<String, String> {
 }
 
 /// Every `resource` object of an OTLP/JSON signal, paired with its records.
-fn resources_with_records<'a>(
+pub(crate) fn resources_with_records<'a>(
     body: &'a Value,
     signal: &str,
     scopes: &str,
@@ -125,7 +125,7 @@ pub async fn assert_shared_resource(
                     resources_with_records(&body, "resourceLogs", "scopeLogs", "logRecords")
                 {
                     // Every log export carries the caller's resource, never the fallback.
-                    let resource = string_attributes(resource);
+                    let resource = resource_attributes(resource);
                     assert_resource(&resource, "logs", expected);
                     if let Some(record) = records
                         .into_iter()
@@ -139,7 +139,7 @@ pub async fn assert_shared_resource(
                 for (resource, spans) in
                     resources_with_records(&body, "resourceSpans", "scopeSpans", "spans")
                 {
-                    let resource = string_attributes(resource);
+                    let resource = resource_attributes(resource);
                     assert_resource(&resource, "traces", expected);
                     if let Some(span) = spans
                         .into_iter()
@@ -153,7 +153,7 @@ pub async fn assert_shared_resource(
                 for (resource, metrics) in
                     resources_with_records(&body, "resourceMetrics", "scopeMetrics", "metrics")
                 {
-                    let resource = string_attributes(resource);
+                    let resource = resource_attributes(resource);
                     assert_resource(&resource, "metrics", expected);
                     for counter in metrics
                         .iter()
