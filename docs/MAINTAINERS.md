@@ -154,11 +154,20 @@ HTTP client that killed the export thread. The `Tests` workflow (`tests.yml`)
 therefore runs `scripts/runtime-matrix.sh` on every pull request and push: each
 entry builds one feature set and runs the integration tests it enables against
 an in-process collector (gRPC, HTTP/JSON, HTTP/protobuf, plain and TLS),
-asserting the decoded payloads. Add a feature configuration to the script's
-`CONFIGS` list; CI and `just test-runtime-matrix` read the same list.
+asserting the decoded payloads. The TLS entries also assert the key-exchange
+group every exporter negotiated and which rustls crypto provider is left
+installed after initialisation: a compiled feature says nothing about the
+provider a handshake actually uses, and 0.3 installed `ring` process-wide while
+building cleanly. Add a feature configuration to the script's `CONFIGS` list;
+CI and `just test-runtime-matrix` read the same list.
 
 Integration tests that call `signal_kit::init` live in separate binaries (one
-process-wide subscriber per process) and share `tests/support/`.
+process-wide subscriber per process) and share `tests/support/`. The
+provider-ownership tests need that isolation for a second reason: rustls'
+process-wide `CryptoProvider` cannot be uninstalled, so each one runs in a
+fresh process. The test endpoints take the provider they run on explicitly —
+the test binaries compile both providers, so rustls' implicit selection would
+be ambiguous.
 
 ## Why a merged release PR used to skip the supply-chain job
 

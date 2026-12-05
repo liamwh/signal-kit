@@ -196,7 +196,7 @@ Scanner steps capture exit codes and upload SARIF **before** the final
 signal-kit blocks **all** unmaintained advisories (direct and transitive).
 cargo-deny cannot split "block direct, warn transitive", so this is the stricter
 of the two practical choices. Rationale: the dependency tree runs through
-security-sensitive code (`ring`, `rustls`, `rustls-webpki`, tonic TLS), where an
+security-sensitive code (`aws-lc-rs`, `rustls`, `rustls-webpki`, tonic TLS), where an
 unmaintained crate anywhere on the path is a real risk. The availability cost — a
 release may be blocked on an unmaintained transitive crate — is accepted and
 resolved by updating the dependency or adding a narrow exception. To relax to

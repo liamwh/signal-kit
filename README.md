@@ -39,7 +39,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-signal-kit = "0.3"
+signal-kit = "0.4"
 ```
 
 Then in `main`:
@@ -58,7 +58,7 @@ Set the OTLP endpoint and you're exporting:
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 ```
 
-signal-kit 0.3 is built against the OpenTelemetry 0.33 crates (`opentelemetry`,
+signal-kit 0.4 is built against the OpenTelemetry 0.33 crates (`opentelemetry`,
 `opentelemetry_sdk`, `opentelemetry-otlp`) and `tracing-opentelemetry` 0.34.
 Code that hands OpenTelemetry types to the builder — `opentelemetry::KeyValue`
 in `with_attributes`, or the `Meter` from `MetricsInitContext` — must depend on
@@ -123,20 +123,76 @@ from any host context (async services, Tauri setup hooks, test harnesses).
 
 ### TLS and trust stores
 
-Every TLS feature uses the same crypto provider (rustls with `ring`), so the
-features compose and signal-kit never pulls in aws-lc-rs.
-
 | Feature | Protects | Trust store |
 |---|---|---|
 | `tls-roots` (default) | gRPC | the operating system's roots (`SSL_CERT_FILE` and `SSL_CERT_DIR` are honoured) |
 | `tls-webpki-roots` | gRPC | the Mozilla roots bundled by tonic |
-| `reqwest-rustls` | HTTP | the operating system's roots, verified through the platform verifier |
+| `reqwest-rustls` | OTLP/HTTP (protobuf and JSON) | the operating system's roots, verified through the platform verifier |
 
 Add a private CA the way you would for any other TLS client: install it in the
-system store, or point `SSL_CERT_FILE` at it. With `reqwest-rustls`, ring
-becomes the process-wide rustls provider during initialisation unless the
-application installed one first, so install your own before `init` if you need
-a different one. `hyper-client` speaks plain HTTP only.
+system store, or point `SSL_CERT_FILE` at it. `hyper-client` speaks plain HTTP
+only.
+
+#### The crypto provider belongs to the application
+
+Every TLS feature runs on rustls with the aws-lc-rs provider, and none of them
+installs a process-wide rustls `CryptoProvider` or compiles `ring`:
+
+| At `init` | The exporters use |
+|---|---|
+| The application installed a provider with `CryptoProvider::install_default()` | that provider, whatever it is — signal-kit never overrides a deliberate choice |
+| No provider is installed | aws-lc-rs, in a TLS configuration local to each exporter; nothing is installed process-wide, so the application's later clients pick their own provider |
+
+The exporters read the process default while they are built, during
+initialisation, so install your provider before `init`:
+
+```rust
+rustls::crypto::aws_lc_rs::default_provider()
+    .install_default()
+    .expect("no CryptoProvider is installed this early");
+let _guard = signal_kit::try_init("my-service")?;
+```
+
+```toml
+[dependencies]
+signal-kit = "0.4"
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "std"] }
+```
+
+Doing this is recommended even though signal-kit's default is already
+post-quantum capable: it makes the policy one explicit line in `main`, and it
+covers every other dependency that would otherwise pick a provider on its own.
+
+#### Post-quantum key exchange
+
+aws-lc-rs offers the hybrid **X25519MLKEM768** group first, then P-384, X25519
+and P-256 as classical fallbacks (rustls 0.23.48, which signal-kit requires). A
+connection negotiates the hybrid group when the collector supports it, and
+P-384 — then X25519 or P-256 — when it does not, so a collector without
+post-quantum support keeps receiving. Certificate and hostname verification
+stay on.
+
+PQC-capable is not PQC-protected. Only a connection whose collector, or
+whatever terminates TLS in front of it, offers X25519MLKEM768 negotiates it; a
+plaintext `http://` endpoint performs no key exchange at all. The hybrid group
+protects key exchange only — authentication stays a classical RSA or ECDSA
+certificate. The test suite asserts the negotiated group of real exporter
+handshakes on every TLS transport, against post-quantum, classical-only and
+X25519-only collectors.
+
+#### Limitations
+
+- **tonic prefers a compiled `ring`.** tonic's TLS connector takes the
+  application's process-wide provider, otherwise the one its features compiled
+  — and it checks `tls-ring` before `tls-aws-lc`. signal-kit only compiles
+  `tls-aws-lc`, but when another dependency in your graph enables `tonic`'s or
+  `opentelemetry-otlp`'s `tls-ring` feature and no provider is installed, gRPC
+  over TLS negotiates a classical group. Remove that feature, or install your
+  provider before `init`.
+- **reqwest has no `ring` fallback.** With its `rustls` feature, which
+  `reqwest-rustls` selects, reqwest falls back to aws-lc-rs on its own. The
+  HTTP transports use `ring` only when the application installs it as the
+  process default.
 
 ### Graceful shutdown
 
@@ -187,8 +243,8 @@ Default features: `traces`, `metrics`, `fmt`, `grpc-tonic`, `tls-roots`.
 | `reqwest-client` | Async reqwest HTTP client for the HTTP transports |
 | `reqwest-blocking-client` | Blocking reqwest HTTP client; cannot drive the exporters on its own and is refused at initialisation |
 | `hyper-client` | hyper HTTP client (plain HTTP only) |
-| `reqwest-rustls` | TLS for the reqwest clients: rustls with ring, operating-system trust store |
-| `tls` | TLS for the gRPC transport: rustls with ring |
+| `reqwest-rustls` | TLS for the reqwest clients: rustls with aws-lc-rs, operating-system trust store |
+| `tls` | TLS for the gRPC transport: rustls with aws-lc-rs |
 | `tls-roots` | Native TLS root certificates for gRPC (default) |
 | `tls-webpki-roots` | Bundled Mozilla root certificates for gRPC |
 
@@ -253,13 +309,50 @@ Or set `SIGNAL_KIT_STRUCTURED_LOGGING=true`.
 
 If no OTLP endpoint is set, exporters are skipped — you get local stdout logging with no network dependency. Perfect for development and tests.
 
+## Migrating from 0.3 to 0.4
+
+0.4 moves every TLS feature from the `ring` provider to aws-lc-rs and stops
+signal-kit from installing a process-wide provider. No feature was renamed.
+
+**The provider is aws-lc-rs.** `reqwest-rustls`, `tls`, `tls-roots` and
+`tls-webpki-roots` compile rustls with aws-lc-rs, which negotiates the hybrid
+X25519MLKEM768 group first. aws-lc-sys needs a C compiler and CMake at build
+time ([requirements](https://aws.github.io/aws-lc-rs/requirements/index.html)).
+signal-kit no longer compiles `ring`; a dependency that still does is not a
+downgrade by itself, since nothing in signal-kit selects it.
+
+**signal-kit installs nothing process-wide.** In 0.3, `reqwest-rustls` made
+`ring` the process-wide rustls provider during initialisation unless the
+application had installed one first, so every HTTP client built afterwards —
+the application's own included — inherited a provider with no post-quantum
+group. In 0.4 the exporters use the application's provider and otherwise one
+that stays local to the exporter. Install yours explicitly if any code relied
+on 0.3 having done it: for example a `reqwest::Client` behind the
+`rustls-no-provider` feature panics until a provider is installed.
+
+```rust
+rustls::crypto::aws_lc_rs::default_provider()
+    .install_default()
+    .expect("no CryptoProvider is installed this early");
+```
+
+**Drop `tls-ring`.** A workspace that enables `opentelemetry-otlp/tls-ring` or
+`tonic/tls-ring` — directly or through a dependency — should switch to
+`tls-aws-lc`. With both compiled and no provider installed, tonic takes `ring`
+and gRPC over TLS negotiates a classical group; see
+[Limitations](#limitations).
+
+**Nothing else changes.** Default-feature consumers keep their feature list,
+plaintext-only consumers still compile no crypto provider, and a lockfile
+pinned below rustls 0.23.48 moves up to it.
+
 ## Migrating from 0.2 to 0.3
 
 0.3 updates the OpenTelemetry stack (0.31 → 0.33) and the rest of the dependency tree, which changes consumer-facing types and a few behaviours.
 
-**Dependency versions.** signal-kit 0.3 is built against `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp` 0.33 and `tracing-opentelemetry` 0.34. If your crate passes OpenTelemetry types to signal-kit (for example `opentelemetry::KeyValue` to `with_attributes`, or code using the `Meter` from `MetricsInitContext`), depend on those same versions: a 0.31 `KeyValue` is a different type and no longer compiles. Related crates move with them — `opentelemetry-proto` 0.33, `tonic` 0.14, `reqwest` 0.13, `rustls` 0.23 with the `ring` provider.
+**Dependency versions.** signal-kit 0.3 is built against `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp` 0.33 and `tracing-opentelemetry` 0.34. If your crate passes OpenTelemetry types to signal-kit (for example `opentelemetry::KeyValue` to `with_attributes`, or code using the `Meter` from `MetricsInitContext`), depend on those same versions: a 0.31 `KeyValue` is a different type and no longer compiles. Related crates move with them — `opentelemetry-proto` 0.33, `tonic` 0.14, `reqwest` 0.13, `rustls` 0.23.
 
-**Feature rename.** `reqwest-rustls-webpki-roots` is now `reqwest-rustls`. TLS for the reqwest clients is still rustls on `ring`, but certificates are now verified against the operating system's trust store instead of the bundled Mozilla roots: install `ca-certificates` in minimal containers, add private CAs to the system store, or point `SSL_CERT_FILE` at them.
+**Feature rename.** `reqwest-rustls-webpki-roots` is now `reqwest-rustls`. TLS for the reqwest clients is still rustls (`ring` in 0.3, aws-lc-rs since 0.4), but certificates are now verified against the operating system's trust store instead of the bundled Mozilla roots: install `ca-certificates` in minimal containers, add private CAs to the system store, or point `SSL_CERT_FILE` at them.
 
 **gRPC TLS.** `tls-roots` and `tls-webpki-roots` are applied explicitly; with both enabled the gRPC client trusts both stores. Left to its defaults, opentelemetry-otlp 0.33 would trust no root at all.
 
