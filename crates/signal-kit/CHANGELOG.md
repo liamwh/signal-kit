@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/liamwh/signal-kit/compare/v0.3.0...v0.4.0) - 2026-12-05
+
+### Added
+
+- *(transport)* [**breaking**] move TLS to aws-lc-rs and stop installing a process-wide crypto provider
+
+### Other
+
+- assert negotiated TLS groups and crypto provider ownership
+
 ## [0.3.0](https://github.com/liamwh/signal-kit/compare/v0.2.3...v0.3.0) - 2026-12-03
 
 ### Added
