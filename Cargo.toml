@@ -79,7 +79,9 @@ pedantic = { level = "allow", priority = 3 }
 nursery = { level = "allow", priority = 3 }
 
 [workspace.metadata.cargo-shear]
-ignored = ["prost", "prost-types", "cloudevents-sdk", "tonic-prost"]
+# `rustls` is a version floor under the TLS features, not a code dependency
+# (see crates/signal-kit/Cargo.toml).
+ignored = ["prost", "prost-types", "cloudevents-sdk", "tonic-prost", "rustls"]
 
 [workspace.metadata.cargo-machete]
-ignored = ["prost", "prost-types", "cloudevents-sdk", "tonic-prost"]
+ignored = ["prost", "prost-types", "cloudevents-sdk", "tonic-prost", "rustls"]

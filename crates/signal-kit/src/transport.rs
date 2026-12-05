@@ -23,6 +23,16 @@
 //! The TLS features only add a TLS stack and are not clients. Unsupported
 //! combinations fail at initialisation with an explicit remediation message
 //! instead of silently exporting nothing.
+//!
+//! # TLS and crypto providers
+//!
+//! The TLS features (`reqwest-rustls`, `tls-roots`, `tls-webpki-roots`)
+//! compile the aws-lc-rs rustls provider and never install a process-wide one:
+//! an exporter uses the `CryptoProvider` the application installed with
+//! `CryptoProvider::install_default()` before initialisation, otherwise a
+//! provider that stays local to that exporter. The application owns its
+//! cryptographic policy, and its other clients never inherit a provider from
+//! signal-kit.
 
 /// The OTLP transport used to export one signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,21 +349,16 @@ pub(crate) mod metric_exporter {
 	}
 }
 
-/// Make ring the process-wide rustls provider for the reqwest clients.
-///
-/// `reqwest-rustls` compiles reqwest without a provider so that ring remains
-/// the only provider; reqwest then needs an installed default. A provider the
-/// application installed first wins.
-#[cfg(feature = "reqwest-rustls")]
-pub(crate) fn install_reqwest_crypto_provider() {
-	let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
 /// Configure the gRPC client's trust store for `https` endpoints.
 ///
 /// opentelemetry-otlp leaves tonic's `ClientTlsConfig` at its default, which
 /// trusts no root, so the compiled root-store features have to be applied
 /// explicitly. A TLS configuration forces TLS, hence only for `https`.
+///
+/// The crypto provider is not chosen here: tonic uses the application's
+/// process-wide `CryptoProvider` when one is installed, otherwise the
+/// aws-lc-rs provider the `tls` feature compiles through
+/// `opentelemetry-otlp/tls-aws-lc`.
 #[cfg(feature = "grpc-tonic")]
 #[cfg_attr(
 	not(any(feature = "tls-roots", feature = "tls-webpki-roots")),

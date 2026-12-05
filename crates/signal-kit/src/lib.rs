@@ -40,6 +40,17 @@
 //! Resource attributes are resolved in this order: explicit builder
 //! attributes, `OTEL_RESOURCE_ATTRIBUTES`, crate convenience aliases such as
 //! `ENVIRONMENT`, `CLOUD_*`, and `KUBERNETES_*`, then compile-time metadata.
+//!
+//! # TLS and crypto providers
+//!
+//! Every TLS feature (`reqwest-rustls`, `tls-roots`, `tls-webpki-roots`) runs
+//! on rustls with the aws-lc-rs provider, which negotiates the hybrid
+//! post-quantum X25519MLKEM768 group first and falls back to P-384, X25519 and
+//! P-256. signal-kit never installs a process-wide
+//! [`CryptoProvider`](https://docs.rs/rustls/0.23.48/rustls/crypto/struct.CryptoProvider.html):
+//! the exporters use the one the application installed with
+//! `CryptoProvider::install_default()` before initialisation, otherwise one
+//! that stays local to each exporter.
 #![forbid(unsafe_code)]
 
 use std::time::Duration;

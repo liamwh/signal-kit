@@ -65,7 +65,7 @@ yanked = "deny"
 # is the stricter of the two practical choices.
 #
 # Decision + rationale: signal-kit's dependency tree runs through security-
-# sensitive code (ring, rustls, rustls-webpki, tonic TLS). An unmaintained crate
+# sensitive code (aws-lc-rs, rustls, rustls-webpki, tonic TLS). An unmaintained crate
 # anywhere on that path is a real risk, so we treat unmaintained as release-
 # blocking rather than advisory. The availability cost — a release may be blocked
 # on an unmaintained transitive crate — is accepted and resolved by either
@@ -97,7 +97,7 @@ allow = [
     "MIT",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception", # compiler-adjacent crates
-    "ISC",                             # ring, rustls-webpki, untrusted
+    "ISC",                             # aws-lc-rs, aws-lc-sys, rustls-webpki, untrusted
     "BSD-2-Clause",                    # zerocopy
     "BSD-3-Clause",                    # subtle, matchit
     "BSL-1.0",                         # Boost Software License (permissive) — ryu
