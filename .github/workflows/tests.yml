@@ -4,9 +4,10 @@
 # matrix entry builds the crate with one feature set and runs the integration
 # tests that configuration enables: real exports to in-process collectors over
 # every transport, HTTP client and trust store, with the decoded payloads
-# asserted (one shared resource, trace correlation, shutdown flush). The
-# entries live in scripts/runtime-matrix.sh, so CI and
-# `just test-runtime-matrix` run the same list.
+# asserted (one shared resource, trace correlation, shutdown flush) and, over
+# TLS, the key-exchange group each exporter negotiated. The entries live in
+# scripts/runtime-matrix.sh, so CI and `just test-runtime-matrix` run the same
+# list.
 #
 # Third-party actions are pinned to full commit SHAs (SECURITY.md).
 

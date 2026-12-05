@@ -6,7 +6,10 @@
 # Each entry builds signal-kit with one feature set and runs the integration
 # tests that configuration enables: real exports to in-process collectors over
 # every transport, HTTP client and trust store, with the decoded payloads
-# asserted (one shared resource, trace correlation, shutdown flush).
+# asserted (one shared resource, trace correlation, shutdown flush). The TLS
+# entries also record the key-exchange group every exporter negotiated —
+# against a post-quantum endpoint, a classical-only one and an X25519-only one
+# — and which rustls crypto provider is left installed after initialisation.
 # Compilation alone cannot catch these defects: the OpenTelemetry 0.31 log
 # processor lost its resource while building perfectly, and the 0.33 gRPC
 # client trusted no root unless configured.
@@ -30,11 +33,13 @@ CONFIGS=(
     "no-default-features|--no-default-features|no transport at all"
     "all-features|--all-features|every transport, client and trust store together"
     "grpc-logs|--features logs-otlp|default features plus OTLP logs over gRPC"
+    "desktop-https-proto|--features file-logging,http-proto,logs-otlp,reqwest-client,reqwest-rustls|default features plus the desktop configuration: OTLP/HTTP protobuf through reqwest over TLS next to gRPC over TLS"
     "http-json-reqwest|--no-default-features --features traces,metrics,logs-otlp,http-json,reqwest-client,reqwest-rustls,tls-roots|OTLP/HTTP JSON through reqwest, plain and TLS"
     "http-proto-hyper|--no-default-features --features traces,metrics,logs-otlp,http-proto,http-json,hyper-client|OTLP/HTTP protobuf and JSON through hyper"
     "http-blocking-only|--no-default-features --features traces,http-json,reqwest-blocking-client|an HTTP transport whose only HTTP client is the blocking reqwest client fails at initialisation"
     "http-all-clients|--no-default-features --features traces,metrics,logs-otlp,http-json,http-proto,reqwest-client,reqwest-blocking-client,hyper-client,reqwest-rustls|three HTTP clients enabled at once"
     "grpc-bundled-roots|--no-default-features --features traces,metrics,logs-otlp,grpc-tonic,tls-webpki-roots|gRPC with the bundled Mozilla roots only"
+    "http-plaintext-reqwest|--no-default-features --features traces,metrics,logs-otlp,http-proto,http-json,reqwest-client|OTLP/HTTP through reqwest without any TLS feature, so no crypto provider is compiled"
     "http-without-client|--no-default-features --features traces,http-json|an HTTP transport without any HTTP client fails at initialisation"
     "host-metrics|--features system,process,http,file-logging,json,logs-otlp|system and process metrics alongside gRPC export"
 )

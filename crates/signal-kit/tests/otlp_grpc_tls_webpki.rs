@@ -16,8 +16,10 @@
 
 mod support;
 
-use support::{emit_probe, otlp_grpc, tls::SelfSignedCertificate};
-use tonic::transport::ServerTlsConfig;
+use support::{
+    emit_probe, otlp_grpc,
+    tls::{EndpointProvider, NegotiatedGroups, SelfSignedCertificate},
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn grpc_over_tls_rejects_certificates_outside_the_bundled_roots() {
@@ -25,8 +27,11 @@ async fn grpc_over_tls_rejects_certificates_outside_the_bundled_roots() {
     let (collector, mut exports) = otlp_grpc::Collector::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let tls = ServerTlsConfig::new().identity(certificate.tonic_identity());
-    let server = tokio::spawn(collector.serve(listener, Some(tls)));
+    let server = tokio::spawn(collector.serve_tls(
+        listener,
+        certificate.grpc_server_config(EndpointProvider::AwsLc),
+        NegotiatedGroups::new(),
+    ));
     let trust_directory = tempfile::tempdir().unwrap();
     certificate.install_as_system_trust_anchor(trust_directory.path());
 

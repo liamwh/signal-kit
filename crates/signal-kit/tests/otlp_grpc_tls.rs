@@ -1,11 +1,14 @@
-//! Integration test: OTLP/gRPC over TLS with the native root store.
+//! Integration test: OTLP/gRPC over TLS exports traces, metrics and logs
+//! over the hybrid post-quantum group.
 //!
 //! Runs as its own test binary because `signal-kit` installs the process-wide
-//! tracing subscriber. A local gRPC endpoint presents a self-signed certificate
-//! that is also installed as the system trust anchor through `SSL_CERT_FILE`:
-//! the export succeeds only if `tls-roots` negotiates TLS and verifies the
-//! certificate against the operating system's trust store.
-
+//! tracing subscriber. A local gRPC endpoint on aws-lc-rs presents a self-signed
+//! certificate that is also installed as the system trust anchor through
+//! `SSL_CERT_FILE`: the export succeeds only if `tls-roots` negotiates TLS and
+//! verifies the certificate against the operating system's trust store. The
+//! endpoint records the key-exchange group of every connection, so the test
+//! asserts the group actually negotiated, not the one the Cargo features
+//! promise.
 #![cfg(all(
     feature = "grpc-tonic",
     feature = "tls-roots",
@@ -16,25 +19,16 @@
 
 mod support;
 
-use support::{PROBE, emit_probe, otlp_grpc, tls::SelfSignedCertificate};
-use tonic::transport::ServerTlsConfig;
+use rustls::NamedGroup;
+use support::{
+    PROBE,
+    scenario::{Peer, ProcessProvider, Transport},
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn grpc_over_tls_exports_logs_with_the_caller_resource() {
-    let certificate = SelfSignedCertificate::generate();
-    let (collector, mut exports) = otlp_grpc::Collector::new();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let tls = ServerTlsConfig::new().identity(certificate.tonic_identity());
-    let server = tokio::spawn(collector.serve(listener, Some(tls)));
-    let trust_directory = tempfile::tempdir().unwrap();
-    certificate.install_as_system_trust_anchor(trust_directory.path());
-
-    let guard = emit_probe(format!("https://{address}"), "grpc");
-    otlp_grpc::assert_still_queued(&mut exports).await;
-    guard
-        .shutdown()
-        .expect("shutdown must flush all exporters over TLS");
-    server.abort();
-    otlp_grpc::assert_shared_resource(&mut exports, &PROBE.expected_attributes()).await;
+    let mut exercise =
+        support::scenario::run(Transport::Grpc, Peer::Hybrid, ProcessProvider::None).await;
+    exercise.assert_exported(&PROBE.expected_attributes()).await;
+    exercise.assert_all_groups(NamedGroup::X25519MLKEM768, "OTLP/gRPC");
 }

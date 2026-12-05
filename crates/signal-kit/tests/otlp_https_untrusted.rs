@@ -21,7 +21,10 @@ mod support;
 use signal_kit::OtelShutdownFailure;
 use support::{
     emit_probe, otlp_json,
-    tls::{SelfSignedCertificate, install_empty_system_trust_anchor, serve_https},
+    tls::{
+        EndpointProvider, NegotiatedGroups, SelfSignedCertificate,
+        install_empty_system_trust_anchor, serve_https,
+    },
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -30,7 +33,12 @@ async fn https_transport_rejects_certificates_outside_the_system_trust_store() {
     let (app, mut exports) = otlp_json::receiver();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(serve_https(app, listener, certificate.server_config()));
+    let server = tokio::spawn(serve_https(
+        app,
+        listener,
+        certificate.server_config(EndpointProvider::AwsLc),
+        NegotiatedGroups::new(),
+    ));
     let trust_directory = tempfile::tempdir().unwrap();
     install_empty_system_trust_anchor(trust_directory.path());
 
